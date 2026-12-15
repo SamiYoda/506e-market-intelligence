@@ -2,13 +2,29 @@ import os
 import time
 from email.utils import parsedate_to_datetime
 from threading import Lock
+
 import httpx
 from mcp.server.fastmcp import FastMCP
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
-mcp = FastMCP('506E Market Intelligence', host='0.0.0.0', port=int(os.getenv('PORT','8000')))
+mcp = FastMCP(
+    '506E Market Intelligence',
+    host='0.0.0.0',
+    port=int(os.getenv('PORT', '8000')),
+    stateless_http=True,
+    json_response=True,
+    streamable_http_path='/mcp',
+)
 BASE = 'https://evetycoon.com/api'
 cache = {}
 lock = Lock()
+
+
+@mcp.custom_route('/health', methods=['GET'])
+async def health(request: Request) -> JSONResponse:
+    return JSONResponse({'status': 'ok', 'service': '506E Market Intelligence'})
+
 
 def fetch(path, params=None):
     params = {k:v for k,v in (params or {}).items() if v is not None}
@@ -31,6 +47,7 @@ def fetch(path, params=None):
         cache[key] = (expiry, data)
         return data
 
+
 @mcp.tool()
 def market_orders(type_id: int, region_id: int | None = None, system_id: int | None = None, location_id: int | None = None, side: str = 'all', limit: int = 50, offset: int = 0) -> dict:
     """List market orders with location names, sorted by best price per side. Use filters to narrow region/system/station. Paginate each side with offset and limit (max 500)."""
@@ -49,10 +66,12 @@ def market_orders(type_id: int, region_id: int | None = None, system_id: int | N
         out[s] = {'total':len(rows),'orders':page}
     return out
 
+
 @mcp.tool()
 def market_stats(region_id:int,type_id:int,system_id:int|None=None,location_id:int|None=None):
     """Get filtered market statistics, top/bottom five percent volume-weighted prices and outlier counts."""
     return fetch(f'/v1/market/stats/{region_id}/{type_id}',{'systemId':system_id,'locationId':location_id})
+
 
 @mcp.tool()
 def market_history(region_id:int,type_id:int,days:int=30):
@@ -61,20 +80,24 @@ def market_history(region_id:int,type_id:int,days:int=30):
     rows=fetch(f'/v1/market/history/{region_id}/{type_id}')
     return sorted(rows,key=lambda x:x['date'])[-days:]
 
+
 @mcp.tool()
 def market_regions():
     """List market region IDs and names."""
     return fetch('/v1/market/regions')
+
 
 @mcp.tool()
 def market_groups():
     """List all market groups and their hierarchy."""
     return fetch('/v1/market/groups')
 
+
 @mcp.tool()
 def market_group_types(group_id:int):
     """List item types in a market group."""
     return fetch(f'/v1/market/groups/{group_id}/types')
 
+
 if __name__ == '__main__':
-    mcp.run(transport=os.getenv('MCP_TRANSPORT','stdio'))
+    mcp.run(transport=os.getenv('MCP_TRANSPORT', 'streamable-http'))
